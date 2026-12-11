@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.routers import simulator, event_codes
+from app.routers import simulator, event_codes, tasks
 
 
 app = FastAPI(
@@ -13,6 +13,7 @@ app = FastAPI(
 
 app.include_router(simulator.router)
 app.include_router(event_codes.router)
+app.include_router(tasks.router)
 
 @app.get("/")
 def root():
