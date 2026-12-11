@@ -26,6 +26,9 @@ from app.services.task_service import (
     TaskNotFoundError,
     MachineNotFoundError
 )
+from app.models import Task, Execution
+from app.schemas.execution import ExecutionResponse
+from sqlalchemy import select
 
 
 router = APIRouter(
@@ -171,3 +174,35 @@ def remove_task(
             status_code=404,
             detail="Task not found"
         )
+
+
+@router.get(
+    "/{task_id}/executions",
+    response_model=list[ExecutionResponse]
+)
+def get_task_executions(
+    task_id: int,
+    db: Session = Depends(get_db)
+):
+
+    task = db.get(Task, task_id)
+
+    if task is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found"
+        )
+
+    statement = (
+        select(Execution)
+        .where(
+            Execution.task_id == task_id
+        )
+        .order_by(
+            Execution.started_at.desc(),
+            Execution.execution_id.desc()
+        )
+    )
+
+    return db.scalars(statement).all()
