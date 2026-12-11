@@ -1,31 +1,51 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+
 from sqlalchemy import select
+
 from app.database import SessionLocal
 from app.models import Task
 from app.celery_app import celery_app
-from datetime import timedelta
+
+
+def ensure_utc(value):
+    """Normalize datetime values to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+
+    return value.astimezone(timezone.utc)
 
 
 def calculate_next_run(task, current_time):
+    """
+    Calculate the next scheduled run.
 
-    interval = timedelta(
-        minutes=task.interval_minutes
+    The schedule remains anchored to start_at.
+
+    Example:
+        start_at = 08:00
+        interval = 5 minutes
+
+        Runs at:
+        08:00, 08:05, 08:10, 08:15...
+    """
+
+    start_at = ensure_utc(task.start_at)
+    current_time = ensure_utc(current_time)
+
+    interval = timedelta(minutes=task.interval_minutes)
+
+    elapsed = current_time - start_at
+
+    completed_intervals = elapsed // interval
+
+    next_run = start_at + (
+        (completed_intervals + 1) * interval
     )
 
-    elapsed = current_time - task.start_at
+    return next_run
 
-    completed_intervals = (
-        elapsed // interval
-    )
 
-    return (
-        task.start_at
-        + ((completed_intervals + 1) * interval)
-    )
-
-@celery_app.task(
-    name="app.workers.scheduler.dispatch_due_tasks"
-)
+@celery_app.task(name="app.workers.scheduler.dispatch_due_tasks")
 def dispatch_due_tasks():
 
     db = SessionLocal()
@@ -47,28 +67,23 @@ def dispatch_due_tasks():
 
         for task in due_tasks:
 
-            # Do not start a new run at or after stop_at
+            stop_at = ensure_utc(task.stop_at)
 
-            if now >= task.stop_at:
+            # Do not start a new execution at or after stop_at.
+            if now >= stop_at:
 
                 task.status = "COMPLETED"
-
                 continue
 
-            # Send the actual processing job to Redis
-
+            # Dispatch asynchronous processing.
             from app.workers.processing import process_task
 
             process_task.delay(task.task_id)
 
-            # Calculate the next scheduled occurrence
+            # Calculate the next scheduled execution.
+            next_run = calculate_next_run(task, now)
 
-            next_run = calculate_next_run(
-                task,
-                now
-            )
-
-            if next_run >= task.stop_at:
+            if next_run >= stop_at:
 
                 task.status = "COMPLETED"
 

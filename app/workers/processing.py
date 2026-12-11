@@ -19,6 +19,11 @@ from app.models import (
 
 from app.services.csv_service import parse_event_csv
 
+def ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+
+    return value.astimezone(timezone.utc)
 
 def mark_execution_failed(
     execution_id: int,
@@ -53,7 +58,11 @@ def mark_execution_failed(
 
 @celery_app.task(
     name="app.workers.processing.process_task",
-    max_retries=2
+    autoretry_for=(Exception,),
+    retry_kwargs={"max_retries": 2},
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True
 )
 def process_task(task_id: int):
 
@@ -75,7 +84,7 @@ def process_task(task_id: int):
 
         now = datetime.now(timezone.utc)
 
-        if now >= task.stop_at:
+        if now >= ensure_utc(task.stop_at):
 
             task.status = "COMPLETED"
 
@@ -136,6 +145,26 @@ def process_task(task_id: int):
             metadata_response.raise_for_status()
 
             metadata = metadata_response.json()
+
+            # Validate simulator metadata before downloading.
+
+            if metadata.get("machine_id") != machine_id:
+                raise ValueError("Simulator returned an incorrect machine ID")
+
+            if metadata.get("start_cursor") != last_cursor + 1:
+                raise ValueError("Simulator returned an unexpected start cursor")
+
+            if metadata.get("end_cursor", 0) < metadata.get("start_cursor", 1):
+                raise ValueError("Simulator returned an invalid cursor range")
+
+            if metadata.get("end_cursor", 0) - metadata.get("start_cursor", 0) + 1 > 500:
+                raise ValueError("Simulator returned more than 500 events")
+
+            if not metadata.get("file_name"):
+                raise ValueError("Simulator did not provide a file name")
+
+            if not metadata.get("download_url", "").startswith("/v1/simulator/files/"):
+                raise ValueError("Simulator returned an invalid download URL")
 
             # 4. Download CSV
 
