@@ -2,6 +2,7 @@ from fastapi import FastAPI, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import get_db
+from app.routers import simulator
 
 app = FastAPI(
     title="Equipment Monitoring API",
@@ -9,6 +10,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
+app.include_router(simulator.router)
 
 @app.get("/")
 def root():

@@ -8,7 +8,7 @@ __pycache__/
 .idea/
 .vscode/
 
-
+data/snapshots/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
